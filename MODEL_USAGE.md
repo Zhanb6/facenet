@@ -27,19 +27,22 @@ fine-tuned for face recognition before being compared with the other models.
 
 ## Switching the runtime backbone
 
-Edit `config.py`:
+During the webcam demo, use:
 
-```python
-BACKBONE = "mobilefacenet"
-```
+| Key | Backbone |
+|---|---|
+| `1` | `facenet` |
+| `2` | `mobilefacenet` |
+| `3` | `efficientnet_lite0` |
+| `[` / `]` | softer / stricter live threshold |
 
-Available values:
+The initial model is controlled by `DEFAULT_BACKBONE` in `config.py`, but you
+do not need to edit the file to compare models interactively.
 
-```python
-"facenet"
-"mobilefacenet"
-"efficientnet_lite0"
-```
+For the interactive demo, `LIVE_THRESHOLDS` in `config.py` intentionally use
+stricter open-set thresholds than the validation-accuracy thresholds saved in
+the checkpoints. This favors returning `Unknown` over falsely accepting a new
+person as someone already enrolled.
 
 ## Training
 
@@ -59,5 +62,10 @@ python -m scripts.run_all_experiments
 
 ## Database compatibility
 
-Embeddings produced by different backbones are not interchangeable. If the
-runtime backbone changes, enroll identities again before using the webcam demo.
+Embeddings produced by different backbones are not interchangeable. The webcam
+demo stores a separate local database per backbone, so enroll identities once
+for each model you want to compare.
+
+Each enrollment captures multiple samples, and recognition compares against the
+average embedding of each person rather than the single most similar stored
+sample.

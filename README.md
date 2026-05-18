@@ -46,7 +46,15 @@ Controls:
 | `E` | enroll a face |
 | `D` | delete a person |
 | `L` | list enrolled people |
+| `1` | switch to FaceNet |
+| `2` | switch to MobileFaceNet |
+| `3` | switch to EfficientNet-Lite0 |
+| `[` / `]` | make the current threshold softer / stricter |
 | `Q` | quit |
+
+Enrollment captures several samples per person and recognition uses a
+per-person averaged embedding, which makes the live demo less sensitive to one
+unlucky frame.
 
 ## Full research workflow
 
@@ -98,7 +106,9 @@ The pipeline produces:
 ## Supporting documents
 
 - [COLAB_GUIDE.md](COLAB_GUIDE.md)
+- [COLAB_MOBILEFACENET.md](COLAB_MOBILEFACENET.md)
 - [DEVICE_PLAN.md](DEVICE_PLAN.md)
+- [notebooks/train_mobilefacenet_colab.ipynb](notebooks/train_mobilefacenet_colab.ipynb)
 - [notebooks/train_all_models_colab.ipynb](notebooks/train_all_models_colab.ipynb)
 - [DATASETS.md](DATASETS.md)
 - [MODEL_USAGE.md](MODEL_USAGE.md)
