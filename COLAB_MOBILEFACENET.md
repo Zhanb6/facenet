@@ -27,6 +27,20 @@ In Colab:
 This downloads the official aligned CelebA images and identity annotations
 through `torchvision`.
 
+If Google Drive rate-limits the official download, use the Hugging Face fallback
+instead:
+
+```bash
+!pip install datasets
+!python -m scripts.prepare_hf_celeba_subset \
+  --output-dir data/mobilefacenet_large/raw \
+  --num-identities 3000 \
+  --images-per-identity 20 \
+  --min-images-per-identity 20
+```
+
+When using this fallback, skip step 4 and continue with step 5.
+
 ## 4. Build a larger MobileFaceNet subset
 
 ```bash
