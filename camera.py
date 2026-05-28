@@ -2,11 +2,19 @@ import cv2
 import time
 import numpy as np
 import logging
+from dataclasses import replace
 from threading import Thread, Lock
 from PIL import Image
-from config import FRAME_SKIP, RECOG_INTERVAL
-from database import load_database, add_person, delete_person, list_people, get_people
-from embeddings import INPUT_SIZE, mtcnn, get_embedding_from_crop, recognize
+from config import (
+    DEFAULT_BACKBONE,
+    ENROLL_MAX_FRAMES,
+    ENROLL_SAMPLE_GAP_FRAMES,
+    ENROLL_SAMPLES,
+    FRAME_SKIP,
+    RECOG_INTERVAL,
+)
+from database import load_database, add_person_samples, delete_person, list_people, get_people
+import embeddings
 from preprocessing import align_face, crop_face
 
 # ─── Scale factor for detection (lower = faster, less accurate) ───
@@ -37,32 +45,75 @@ def create_tracker():
     return None
 
 
-def enroll_face(pil_img, database):
+MODEL_KEY_MAP = {
+    ord("1"): "facenet",
+    ord("2"): "mobilefacenet",
+    ord("3"): "efficientnet_lite0",
+}
+
+
+def _best_face_embedding(pil_img, runtime):
+    """Return the strongest detected face embedding from one frame."""
+    boxes, probs, landmarks = embeddings.mtcnn.detect(pil_img, landmarks=True)
+    if boxes is None:
+        return None, None
+
+    best_idx = int(np.argmax(probs))
+    if probs[best_idx] < MIN_DETECTION_CONFIDENCE:
+        return None, float(probs[best_idx])
+
+    x1, y1, x2, y2 = map(int, boxes[best_idx])
+    frame_rgb = np.asarray(pil_img)
+    aligned = align_face(frame_rgb, landmarks[best_idx], runtime.input_size)
+    face_crop = aligned.image if aligned is not None else pil_img.crop((x1, y1, x2, y2))
+    return runtime.get_embedding_from_crop(face_crop), float(probs[best_idx])
+
+
+def enroll_face(cap, frame_rgb, database, runtime):
     name = input("Enter name to enroll: ").strip()
     if not name:
         print("Cancelled.")
         return
 
-    boxes, probs, landmarks = mtcnn.detect(pil_img, landmarks=True)
-    if boxes is None:
-        print("No face detected!")
+    print(
+        f"Collecting {ENROLL_SAMPLES} samples for '{name}'. "
+        "Slowly turn your head a little between frames."
+    )
+    samples = []
+    frames_seen = 0
+    next_sample_frame = 0
+    current_rgb = frame_rgb
+
+    while len(samples) < ENROLL_SAMPLES and frames_seen < ENROLL_MAX_FRAMES:
+        if frames_seen > 0:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            current_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+        frames_seen += 1
+        if frames_seen < next_sample_frame:
+            continue
+
+        pil_img = Image.fromarray(current_rgb)
+        embedding, confidence = _best_face_embedding(pil_img, runtime)
+        if embedding is None:
+            continue
+
+        if samples:
+            candidate_name, candidate_score = runtime.recognize(embedding, database)
+            if candidate_name != "Unknown":
+                print(f"Current sample resembles '{candidate_name}' ({candidate_score:.2f}).")
+
+        samples.append(embedding)
+        next_sample_frame = frames_seen + ENROLL_SAMPLE_GAP_FRAMES
+        print(f"Captured sample {len(samples)}/{ENROLL_SAMPLES} (det={confidence:.2f})")
+
+    if len(samples) < ENROLL_SAMPLES:
+        print(f"Enrollment cancelled: captured only {len(samples)}/{ENROLL_SAMPLES} samples.")
         return
 
-    best_idx = int(np.argmax(probs))
-    if probs[best_idx] < 0.9:
-        print(f"Confidence too low: {probs[best_idx]:.2f}")
-        return
-
-    x1, y1, x2, y2 = map(int, boxes[best_idx])
-    frame_rgb = np.asarray(pil_img)
-    aligned = align_face(frame_rgb, landmarks[best_idx], INPUT_SIZE)
-    face_crop = aligned.image if aligned is not None else pil_img.crop((x1, y1, x2, y2))
-    emb = get_embedding_from_crop(face_crop)
-
-    if emb is not None:
-        add_person(database, name, emb)
-    else:
-        print("Could not compute embedding.")
+    add_person_samples(database, name, samples)
 
 
 def remove_face(database):
@@ -84,12 +135,14 @@ class AsyncDetector:
         self._lock = Lock()
         self._frame_rgb = None
         self._frame_bgr = None
+        self._runtime = None
         self._ready = False
         self._result_boxes = []   # list of (x1,y1,x2,y2)
         self._result_labels = []  # list of (label_str, color)
+        self._result_runtime = None
         self._busy = False
 
-    def submit(self, frame_bgr, frame_rgb):
+    def submit(self, frame_bgr, frame_rgb, runtime):
         """Submit a new frame for detection (non-blocking)."""
         with self._lock:
             if self._busy:
@@ -97,6 +150,7 @@ class AsyncDetector:
             self._busy = True
             self._frame_bgr = frame_bgr.copy()
             self._frame_rgb = frame_rgb.copy()
+            self._runtime = runtime
         Thread(target=self._detect, daemon=True).start()
 
     def _detect(self):
@@ -104,6 +158,7 @@ class AsyncDetector:
         try:
             rgb = self._frame_rgb
             h, w = self._frame_bgr.shape[:2]
+            runtime = self._runtime
 
             # Downscale for faster detection
             small_w = int(w * DETECT_SCALE)
@@ -111,7 +166,7 @@ class AsyncDetector:
             small_rgb = cv2.resize(rgb, (small_w, small_h))
             pil_small = Image.fromarray(small_rgb)
 
-            boxes, probs, landmarks = mtcnn.detect(pil_small, landmarks=True)
+            boxes, probs, landmarks = embeddings.mtcnn.detect(pil_small, landmarks=True)
 
             det_boxes = []
             det_labels = []
@@ -143,9 +198,9 @@ class AsyncDetector:
                     scaled_points = np.asarray(points, dtype=np.float32).copy()
                     scaled_points[:, 0] *= scale_x
                     scaled_points[:, 1] *= scale_y
-                    aligned = align_face(rgb, scaled_points, INPUT_SIZE)
+                    aligned = align_face(rgb, scaled_points, runtime.input_size)
                     face_crop = aligned.image if aligned is not None else pil_full.crop((x1, y1, x2, y2))
-                    emb = get_embedding_from_crop(face_crop)
+                    emb = runtime.get_embedding_from_crop(face_crop)
                     if emb is not None:
                         det_labels.append(emb)
                     else:
@@ -154,6 +209,7 @@ class AsyncDetector:
             with self._lock:
                 self._result_boxes = det_boxes
                 self._result_labels = det_labels
+                self._result_runtime = runtime
                 self._ready = True
 
         finally:
@@ -165,11 +221,12 @@ class AsyncDetector:
             if not self._ready:
                 return None
             self._ready = False
-            return self._result_boxes, self._result_labels
+            return self._result_boxes, self._result_labels, self._result_runtime
 
 
 def run():
-    database    = load_database()
+    runtime     = embeddings.load_runtime(DEFAULT_BACKBONE)
+    database    = load_database(runtime.backbone)
     cap         = cv2.VideoCapture(0)
     frame_count = 0
     smoothed_fps = 0.0
@@ -186,7 +243,10 @@ def run():
         print("ERROR: Cannot open camera")
         return
 
-    print("Controls:  E = enroll  |  D = delete  |  L = list DB  |  Q = quit")
+    print(
+        "Controls:  E = enroll  |  D = delete  |  L = list DB  |  "
+        "1/2/3 = switch model  |  [ / ] = softer / stricter threshold  |  Q = quit"
+    )
 
     while True:
         ret, frame = cap.read()
@@ -209,31 +269,32 @@ def run():
 
         # ── Submit detection job every N frames ─────────────────
         if frame_count % FRAME_SKIP == 0:
-            detector.submit(frame, rgb)
+            detector.submit(frame, rgb, runtime)
 
         # ── Check for detection results (non-blocking) ──────────
         result = detector.get_results()
         if result is not None:
-            det_boxes, det_embs = result
-            trackers = []
-            labels = []
+            det_boxes, det_embs, result_runtime = result
+            if result_runtime is runtime:
+                trackers = []
+                labels = []
 
-            for (x1, y1, x2, y2), emb in zip(det_boxes, det_embs):
-                w, h = x2 - x1, y2 - y1
+                for (x1, y1, x2, y2), emb in zip(det_boxes, det_embs):
+                    w, h = x2 - x1, y2 - y1
 
-                tracker = create_tracker()
-                if tracker is None:
-                    continue
+                    tracker = create_tracker()
+                    if tracker is None:
+                        continue
 
-                tracker.init(frame, (x1, y1, w, h))
-                trackers.append(tracker)
+                    tracker.init(frame, (x1, y1, w, h))
+                    trackers.append(tracker)
 
-                if emb is not None and database:
-                    name, score = recognize(emb, database)
-                    color = (0, 255, 0) if name != "Unknown" else (0, 0, 255)
-                    labels.append((f"{name}  {score:.2f}", color))
-                else:
-                    labels.append(("Detecting...", (0, 255, 255)))
+                    if emb is not None and database:
+                        name, score = runtime.recognize(emb, database)
+                        color = (0, 255, 0) if name != "Unknown" else (0, 0, 255)
+                        labels.append((f"{name}  {score:.2f}", color))
+                    else:
+                        labels.append(("Detecting...", (0, 255, 255)))
 
         # ── Tracking (very fast) ────────────────────────────────
         valid_trackers, valid_labels = [], []
@@ -247,12 +308,12 @@ def run():
 
             # Re-recognize periodically (in main thread, but only on crop)
             if frame_count % RECOG_INTERVAL == 0 and database:
-                fallback_crop = crop_face(rgb, (x, y, x + w, y + h), INPUT_SIZE)
+                fallback_crop = crop_face(rgb, (x, y, x + w, y + h), runtime.input_size)
                 pil_crop = fallback_crop.image if fallback_crop is not None else None
                 if pil_crop is not None:
-                    emb = get_embedding_from_crop(pil_crop)
+                    emb = runtime.get_embedding_from_crop(pil_crop)
                     if emb is not None:
-                        name, score = recognize(emb, database)
+                        name, score = runtime.recognize(emb, database)
                         color = (0, 255, 0) if name != "Unknown" else (0, 0, 255)
                         labels[i] = (f"{name}  {score:.2f}", color)
 
@@ -271,17 +332,41 @@ def run():
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
         cv2.putText(frame, f"People in DB: {len(get_people(database))}", (10, 58),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        cv2.putText(frame, f"Model: {runtime.backbone}", (10, 86),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        cv2.putText(frame, f"Threshold: {runtime.threshold:.2f}", (10, 114),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
 
         cv2.imshow("Energy Efficient Face Recognition", frame)
         key = cv2.waitKey(1) & 0xFF
 
         if key == ord('e'):
-            pil_img = Image.fromarray(rgb)
-            enroll_face(pil_img, database)
+            enroll_face(cap, rgb, database, runtime)
         elif key == ord('d'):
             remove_face(database)
         elif key == ord('l'):
             list_people(database)
+        elif key == ord('['):
+            runtime = replace(runtime, threshold=max(-1.0, runtime.threshold - 0.02))
+            trackers = []
+            labels = []
+            print(f"Threshold lowered: {runtime.threshold:.2f}")
+        elif key == ord(']'):
+            runtime = replace(runtime, threshold=min(1.0, runtime.threshold + 0.02))
+            trackers = []
+            labels = []
+            print(f"Threshold raised: {runtime.threshold:.2f}")
+        elif key in MODEL_KEY_MAP:
+            next_backbone = MODEL_KEY_MAP[key]
+            if next_backbone != runtime.backbone:
+                print(f"Switching model: {runtime.backbone} -> {next_backbone}")
+                runtime = embeddings.load_runtime(next_backbone)
+                database = load_database(runtime.backbone)
+                trackers = []
+                labels = []
+                print(f"Active model: {runtime.backbone}")
+            else:
+                print(f"Model already active: {runtime.backbone}")
         elif key == ord('q'):
             break
 

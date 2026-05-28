@@ -1,49 +1,61 @@
 import pickle
-import os
-from config import DB_FILE, BACKBONE
+from pathlib import Path
+
+from config import DB_FILE_TEMPLATE
 
 
-def load_database():
-    if os.path.exists(DB_FILE):
-        with open(DB_FILE, 'rb') as f:
+def database_path(backbone):
+    return Path(DB_FILE_TEMPLATE.format(backbone=backbone))
+
+
+def load_database(backbone):
+    path = database_path(backbone)
+    if path.exists():
+        with path.open('rb') as f:
             db = pickle.load(f)
 
-        # ── Check backbone compatibility ─────────────────────────
         saved_backbone = db.get('__backbone__', None)
-        # Filter out metadata keys for display
         people = {k: v for k, v in db.items() if not k.startswith('__')}
 
-        if saved_backbone is not None and saved_backbone != BACKBONE:
-            print(f"⚠  Backbone changed: '{saved_backbone}' → '{BACKBONE}'")
-            print(f"   Clearing incompatible database ({len(people)} people removed).")
-            db = {'__backbone__': BACKBONE}
+        if saved_backbone is not None and saved_backbone != backbone:
+            print(f"⚠  Database mismatch in {path}: '{saved_backbone}' != '{backbone}'")
+            print(f"   Starting with an empty database for '{backbone}'.")
+            db = {'__backbone__': backbone}
             save_database(db)
             return db
 
         if saved_backbone is None:
-            # Legacy DB without backbone tag — check dim compatibility
-            print(f"⚠  Legacy database (no backbone tag). Re-enroll recommended.")
-            db['__backbone__'] = BACKBONE
+            print("⚠  Legacy database (no backbone tag). Re-enroll recommended.")
+            db['__backbone__'] = backbone
             save_database(db)
 
-        print(f"Loaded {len(people)} people: {list(people.keys())}")
+        print(f"Loaded {len(people)} people from {path}: {list(people.keys())}")
         return db
 
-    print("Empty database")
-    return {'__backbone__': BACKBONE}
+    print(f"Empty database for '{backbone}'")
+    return {'__backbone__': backbone}
 
 
 def save_database(database):
-    with open(DB_FILE, 'wb') as f:
+    backbone = database.get('__backbone__')
+    if not backbone:
+        raise ValueError("Database is missing '__backbone__' metadata.")
+
+    path = database_path(backbone)
+    with path.open('wb') as f:
         pickle.dump(database, f)
     people = {k: v for k, v in database.items() if not k.startswith('__')}
-    print(f"Saved: {list(people.keys())}")
+    print(f"Saved {path}: {list(people.keys())}")
 
 
 def add_person(database, name, embedding):
+    add_person_samples(database, name, [embedding])
+
+
+def add_person_samples(database, name, embeddings):
     if name not in database:
         database[name] = []
-    database[name].append(embedding.flatten())
+    database[name].extend(embedding.flatten() for embedding in embeddings)
     save_database(database)
     people_count = len(database[name])
     print(f"Enrolled: {name} ({people_count} samples)")

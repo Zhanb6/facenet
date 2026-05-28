@@ -55,7 +55,9 @@ python -m scripts.prepare_celeba_subset \
   --min-images-per-identity 20
 ```
 
-The script also accepts CSV identity files such as:
+`prepare_celeba_subset` accepts both the original whitespace-separated
+`identity_CelebA.txt` format and a comma-separated `identity_CelebA.csv`
+variant. CSV files may include a header such as:
 
 ```text
 image_id,identity

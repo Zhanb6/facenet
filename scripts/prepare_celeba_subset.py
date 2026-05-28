@@ -44,7 +44,7 @@ def read_identity_file(path: Path):
                     continue
                 if len(row) != 2:
                     raise ValueError(f"Invalid CSV identity annotation row: {row!r}")
-                image_name, identity_id = row
+                image_name, identity_id = [item.strip() for item in row]
                 identities[identity_id].append(image_name)
     else:
         with path.open("r", encoding="utf-8") as file:
@@ -52,7 +52,7 @@ def read_identity_file(path: Path):
                 line = raw_line.strip()
                 if not line:
                     continue
-                parts = line.split()
+                parts = [part.strip() for part in line.split(",")] if "," in line else line.split()
                 if len(parts) != 2:
                     raise ValueError(f"Invalid identity annotation line: {raw_line!r}")
                 image_name, identity_id = parts
