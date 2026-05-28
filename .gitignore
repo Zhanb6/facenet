@@ -41,15 +41,9 @@ Thumbs.db
 trash/
 *.tmp
 
-# Local biometric data / experiment artifacts
-*.pkl
-checkpoints/
-graph_*.png
+# Model checkpoints
 *.pt
-data/
-experiments/
-results/
-dataset/
-shared_experiment_bundle/
-shared_experiment_bundle.zip
-baselines/
+*.pth
+checkpoints/
+
+# Local biometric data / experiment artifacts

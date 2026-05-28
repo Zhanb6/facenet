@@ -1,0 +1,2 @@
+model,checkpoint,params_m,size_mb,latency_mean_ms,latency_std_ms,latency_p95_ms,fps,rss_mb,device
+mobilefacenet,experiments\mobilefacenet\best.pt,1.003136,3.82666015625,10.96115650201682,1.5141219063230602,13.26412499329308,91.23124916754934,209.33984375,cpu

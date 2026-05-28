@@ -1,0 +1,2 @@
+model,checkpoint,params_m,size_mb,latency_mean_ms,latency_std_ms,latency_p95_ms,fps,rss_mb,device
+efficientnet_lite0,experiments/efficientnet_lite0/best.pt,4.027392,15.36328125,178.1666670710547,7.855870845920801,189.51532649807632,5.612722157513278,395.9375,cpu

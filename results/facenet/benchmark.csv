@@ -1,0 +1,2 @@
+model,checkpoint,params_m,size_mb,latency_mean_ms,latency_std_ms,latency_p95_ms,fps,rss_mb,device
+facenet,experiments/facenet/best.pt,27.910327,106.46944808959961,9.635186269297265,1.0310805737978568,12.23227224545553,103.7862654701884,857.140625,cpu

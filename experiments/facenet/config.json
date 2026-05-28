@@ -1,0 +1,8 @@
+{
+  "model": "facenet",
+  "mode": "pretrained_baseline_no_finetuning",
+  "pretrained_source": "vggface2",
+  "val_pairs_csv": "data/pairs/val_pairs.csv",
+  "test_pairs_csv": "data/pairs/test_pairs.csv",
+  "output_dir": "experiments/facenet"
+}
